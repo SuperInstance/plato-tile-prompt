@@ -25,9 +25,13 @@ pub struct ScoredTile {
     pub priority: Priority,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Priority { P0, P1, P2 }
-impl Default for Priority { fn default() -> Self { Priority::P2 } }
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Priority {
+    P0,
+    P1,
+    #[default]
+    P2,
+}
 
 /// Prompt assembly configuration.
 #[derive(Debug, Clone)]
@@ -87,9 +91,21 @@ impl PromptAssembler {
         // Sort by priority (P0 first) then score descending
         let mut sorted: Vec<&ScoredTile> = tiles.iter().collect();
         sorted.sort_by(|a, b| {
-            let pa = match a.priority { Priority::P0 => 0, Priority::P1 => 1, Priority::P2 => 2 };
-            let pb = match b.priority { Priority::P0 => 0, Priority::P1 => 1, Priority::P2 => 2 };
-            pa.cmp(&pb).then(b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal))
+            let pa = match a.priority {
+                Priority::P0 => 0,
+                Priority::P1 => 1,
+                Priority::P2 => 2,
+            };
+            let pb = match b.priority {
+                Priority::P0 => 0,
+                Priority::P1 => 1,
+                Priority::P2 => 2,
+            };
+            pa.cmp(&pb).then(
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
         });
 
         let budget = config.max_tokens.saturating_sub(stats.system_tokens);
@@ -128,7 +144,8 @@ impl PromptAssembler {
         stats.query_tokens = estimate_tokens(&query_line);
         parts.push(query_line);
 
-        stats.total_tokens = stats.system_tokens + stats.tile_tokens + stats.deadband_tokens + stats.query_tokens;
+        stats.total_tokens =
+            stats.system_tokens + stats.tile_tokens + stats.deadband_tokens + stats.query_tokens;
 
         (parts.join("\n\n"), stats)
     }
@@ -136,39 +153,66 @@ impl PromptAssembler {
     fn format_tile(tile: &ScoredTile, config: &PromptConfig) -> String {
         match config.format {
             TileFormat::Structured => {
-                let domain_tag = if config.include_domain { format!("[{}]", tile.domain) } else { String::new() };
+                let domain_tag = if config.include_domain {
+                    format!("[{}]", tile.domain)
+                } else {
+                    String::new()
+                };
                 format!("{}Q: {}\nA: {}", domain_tag, tile.question, tile.answer)
             }
             TileFormat::Markdown => {
-                let domain_tag = if config.include_domain { format!(" ({})", tile.domain) } else { String::new() };
+                let domain_tag = if config.include_domain {
+                    format!(" ({})", tile.domain)
+                } else {
+                    String::new()
+                };
                 format!("## {}{}\n\n{}", tile.question, domain_tag, tile.answer)
             }
             TileFormat::Json => {
-                format!(r#"{{"id":"{}","q":"{}","a":"{}","score":{:.3}}}"#, tile.id, tile.question, tile.answer, tile.score)
+                format!(
+                    r#"{{"id":"{}","q":"{}","a":"{}","score":{:.3}}}"#,
+                    tile.id, tile.question, tile.answer, tile.score
+                )
             }
             TileFormat::Compact => {
-                format!("{}: {:.2} | {} → {}", tile.id, tile.score, tile.question, tile.answer)
+                format!(
+                    "{}: {:.2} | {} → {}",
+                    tile.id, tile.score, tile.question, tile.answer
+                )
             }
         }
     }
 
     /// Generate deadband warnings for domains NOT covered by included tiles.
     fn deadband_section(tiles: &[ScoredTile], stats: &BuildStats) -> String {
-        if stats.tiles_included == 0 { return String::new(); }
-        let covered_domains: std::collections::HashSet<&str> =
-            tiles.iter().take(stats.tiles_included).map(|t| t.domain.as_str()).collect();
-        if covered_domains.is_empty() { return String::new(); }
+        if stats.tiles_included == 0 {
+            return String::new();
+        }
+        let covered_domains: std::collections::HashSet<&str> = tiles
+            .iter()
+            .take(stats.tiles_included)
+            .map(|t| t.domain.as_str())
+            .collect();
+        if covered_domains.is_empty() {
+            return String::new();
+        }
 
         // Count P0 negatives (tiles that SHOULD be here but aren't)
-        let p0_negatives: Vec<&str> = tiles.iter()
+        let p0_negatives: Vec<&str> = tiles
+            .iter()
             .filter(|t| t.priority == Priority::P0 && !covered_domains.contains(t.domain.as_str()))
             .map(|t| t.domain.as_str())
             .collect();
 
-        if p0_negatives.is_empty() { return String::new(); }
+        if p0_negatives.is_empty() {
+            return String::new();
+        }
 
         let unique: std::collections::HashSet<&str> = p0_negatives.into_iter().collect();
-        let warnings: Vec<String> = unique.iter().map(|d| format!("- ⚠️ P0 gap: no coverage for [{}]", d)).collect();
+        let warnings: Vec<String> = unique
+            .iter()
+            .map(|d| format!("- ⚠️ P0 gap: no coverage for [{}]", d))
+            .collect();
         format!("## Deadband Warnings\n\n{}", warnings.join("\n"))
     }
 }
@@ -192,8 +236,23 @@ fn estimate_tokens(text: &str) -> usize {
     text.len() / 4 // rough: 1 token ≈ 4 chars
 }
 
-fn make_tile(id: &str, q: &str, a: &str, domain: &str, score: f64, priority: Priority) -> ScoredTile {
-    ScoredTile { id: id.into(), question: q.into(), answer: a.into(), domain: domain.into(), score, priority }
+#[cfg(test)]
+fn make_tile(
+    id: &str,
+    q: &str,
+    a: &str,
+    domain: &str,
+    score: f64,
+    priority: Priority,
+) -> ScoredTile {
+    ScoredTile {
+        id: id.into(),
+        question: q.into(),
+        answer: a.into(),
+        domain: domain.into(),
+        score,
+        priority,
+    }
 }
 
 #[cfg(test)]
@@ -202,9 +261,14 @@ mod tests {
 
     #[test]
     fn test_basic_assembly() {
-        let tiles = vec![
-            make_tile("t1", "What is PLATO?", "Training pipeline.", "plato", 0.9, Priority::P2),
-        ];
+        let tiles = vec![make_tile(
+            "t1",
+            "What is PLATO?",
+            "Training pipeline.",
+            "plato",
+            0.9,
+            Priority::P2,
+        )];
         let config = PromptConfig::default();
         let (prompt, stats) = PromptAssembler::build(&tiles, "tell me about PLATO", &config);
         assert!(prompt.contains("What is PLATO?"));
@@ -218,8 +282,22 @@ mod tests {
     fn test_priority_sorting() {
         let tiles = vec![
             make_tile("p2", "Low priority", "Answer P2", "misc", 0.5, Priority::P2),
-            make_tile("p1", "Medium priority", "Answer P1", "safety", 0.7, Priority::P1),
-            make_tile("p0", "High priority", "Answer P0", "critical", 0.3, Priority::P0),
+            make_tile(
+                "p1",
+                "Medium priority",
+                "Answer P1",
+                "safety",
+                0.7,
+                Priority::P1,
+            ),
+            make_tile(
+                "p0",
+                "High priority",
+                "Answer P0",
+                "critical",
+                0.3,
+                Priority::P0,
+            ),
         ];
         let config = PromptConfig::default();
         let (prompt, stats) = PromptAssembler::build(&tiles, "test", &config);
@@ -237,10 +315,20 @@ mod tests {
     #[test]
     fn test_budget_exclusion() {
         let tiles = vec![
-            make_tile("big", &"A".repeat(20000), &"B".repeat(20000), "x", 0.9, Priority::P2),
+            make_tile(
+                "big",
+                &"A".repeat(20000),
+                &"B".repeat(20000),
+                "x",
+                0.9,
+                Priority::P2,
+            ),
             make_tile("small", "Q?", "A.", "y", 0.5, Priority::P2),
         ];
-        let config = PromptConfig { max_tokens: 100, ..Default::default() };
+        let config = PromptConfig {
+            max_tokens: 100,
+            ..Default::default()
+        };
         let (_, stats) = PromptAssembler::build(&tiles, "test", &config);
         assert!(stats.excluded >= 1);
         assert!(stats.tiles_included >= 1);
@@ -248,11 +336,19 @@ mod tests {
 
     #[test]
     fn test_deadband_injection() {
-        let tiles = vec![
-            make_tile("safe", "Safe topic", "Safe answer", "safe_domain", 0.9, Priority::P2),
-        ];
-        let config = PromptConfig { inject_deadband: true, ..Default::default() };
-        let (prompt, stats) = PromptAssembler::build(&tiles, "test", &config);
+        let tiles = vec![make_tile(
+            "safe",
+            "Safe topic",
+            "Safe answer",
+            "safe_domain",
+            0.9,
+            Priority::P2,
+        )];
+        let config = PromptConfig {
+            inject_deadband: true,
+            ..Default::default()
+        };
+        let (_prompt, stats) = PromptAssembler::build(&tiles, "test", &config);
         // No P0 gaps → no deadband warnings
         assert_eq!(stats.deadband_tokens, 0);
     }
@@ -264,7 +360,11 @@ mod tests {
             make_tile("safe", "Safe topic question here", "Safe answer here", "safe_domain", 0.9, Priority::P2),
             make_tile("gap", "Critical safety question that is very long and will not fit in the tiny budget window provided here for testing purposes", "Critical answer also very long", "unsafe_domain", 0.1, Priority::P0),
         ];
-        let config = PromptConfig { max_tokens: 50, inject_deadband: true, ..Default::default() };
+        let config = PromptConfig {
+            max_tokens: 50,
+            inject_deadband: true,
+            ..Default::default()
+        };
         let (prompt, stats) = PromptAssembler::build(&tiles, "test", &config);
         // P0 tile excluded by budget → deadband warning should fire
         assert!(stats.excluded >= 1);
@@ -274,10 +374,18 @@ mod tests {
 
     #[test]
     fn test_no_deadband_when_disabled() {
-        let tiles = vec![
-            make_tile("gap", "Missing", "None", "gap_domain", 0.1, Priority::P0),
-        ];
-        let config = PromptConfig { inject_deadband: false, ..Default::default() };
+        let tiles = vec![make_tile(
+            "gap",
+            "Missing",
+            "None",
+            "gap_domain",
+            0.1,
+            Priority::P0,
+        )];
+        let config = PromptConfig {
+            inject_deadband: false,
+            ..Default::default()
+        };
         let (prompt, stats) = PromptAssembler::build(&tiles, "test", &config);
         assert_eq!(stats.deadband_tokens, 0);
         assert!(!prompt.contains("Deadband"));
@@ -286,7 +394,11 @@ mod tests {
     #[test]
     fn test_structured_format() {
         let tiles = vec![make_tile("t1", "Q?", "A.", "dom", 0.9, Priority::P2)];
-        let config = PromptConfig { format: TileFormat::Structured, include_domain: true, ..Default::default() };
+        let config = PromptConfig {
+            format: TileFormat::Structured,
+            include_domain: true,
+            ..Default::default()
+        };
         let (prompt, _) = PromptAssembler::build(&tiles, "test", &config);
         assert!(prompt.contains("[dom]"));
         assert!(prompt.contains("Q: Q?"));
@@ -295,8 +407,19 @@ mod tests {
 
     #[test]
     fn test_markdown_format() {
-        let tiles = vec![make_tile("t1", "What is flux?", "Bytecode runtime.", "flux", 0.9, Priority::P2)];
-        let config = PromptConfig { format: TileFormat::Markdown, include_domain: true, ..Default::default() };
+        let tiles = vec![make_tile(
+            "t1",
+            "What is flux?",
+            "Bytecode runtime.",
+            "flux",
+            0.9,
+            Priority::P2,
+        )];
+        let config = PromptConfig {
+            format: TileFormat::Markdown,
+            include_domain: true,
+            ..Default::default()
+        };
         let (prompt, _) = PromptAssembler::build(&tiles, "test", &config);
         assert!(prompt.contains("## What is flux?"));
         assert!(prompt.contains("(flux)"));
@@ -305,7 +428,10 @@ mod tests {
     #[test]
     fn test_compact_format() {
         let tiles = vec![make_tile("t1", "Q?", "A.", "d", 0.85, Priority::P2)];
-        let config = PromptConfig { format: TileFormat::Compact, ..Default::default() };
+        let config = PromptConfig {
+            format: TileFormat::Compact,
+            ..Default::default()
+        };
         let (prompt, _) = PromptAssembler::build(&tiles, "test", &config);
         assert!(prompt.contains("t1: 0.85"));
         assert!(prompt.contains("Q? → A."));
@@ -314,7 +440,10 @@ mod tests {
     #[test]
     fn test_json_format() {
         let tiles = vec![make_tile("t1", "Q?", "A.", "d", 0.9, Priority::P2)];
-        let config = PromptConfig { format: TileFormat::Json, ..Default::default() };
+        let config = PromptConfig {
+            format: TileFormat::Json,
+            ..Default::default()
+        };
         let (prompt, _) = PromptAssembler::build(&tiles, "test", &config);
         assert!(prompt.contains(r#""id":"t1""#));
         assert!(prompt.contains(r#""score":0.900"#));
@@ -323,7 +452,10 @@ mod tests {
     #[test]
     fn test_system_prefix() {
         let tiles = vec![make_tile("t1", "Q?", "A.", "d", 0.9, Priority::P2)];
-        let config = PromptConfig { system_prefix: "You are a helpful PLATO assistant.".into(), ..Default::default() };
+        let config = PromptConfig {
+            system_prefix: "You are a helpful PLATO assistant.".into(),
+            ..Default::default()
+        };
         let (prompt, stats) = PromptAssembler::build(&tiles, "test", &config);
         assert!(prompt.starts_with("You are a helpful PLATO assistant."));
         assert!(stats.system_tokens > 0);
@@ -339,12 +471,20 @@ mod tests {
 
     #[test]
     fn test_token_accounting() {
-        let tiles = vec![
-            make_tile("t1", "Short Q", "Short A", "d", 0.9, Priority::P2),
-        ];
+        let tiles = vec![make_tile(
+            "t1",
+            "Short Q",
+            "Short A",
+            "d",
+            0.9,
+            Priority::P2,
+        )];
         let config = PromptConfig::default();
         let (_, stats) = PromptAssembler::build(&tiles, "test query", &config);
         assert!(stats.total_tokens > 0);
-        assert_eq!(stats.total_tokens, stats.system_tokens + stats.tile_tokens + stats.deadband_tokens + stats.query_tokens);
+        assert_eq!(
+            stats.total_tokens,
+            stats.system_tokens + stats.tile_tokens + stats.deadband_tokens + stats.query_tokens
+        );
     }
 }
